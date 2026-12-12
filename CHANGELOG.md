@@ -1,10 +1,43 @@
 # Changelog
 
+## 1.0.2 (2026-11-29) — versionCode 14
+
+- Remove the visible timezone suffix (such as `GMT+01`) from sunrise and sunset.
+- Continue displaying sun events in the selected weather city's timezone, including its
+  daylight-saving rules. Retain AM/PM in 12-hour mode and the existing day/night/dimming comparisons.
+- Installed the matching 1.0.2 debug update in place on the Pixel 4 after user authorization.
+  Saved preferences remained byte-identical; sunrise/sunset labels verified without the suffix.
+
+## 1.0.1 (2026-11-23) — versionCode 13
+
+- Extend the dim-brightness slider and saved-value range from 5–100% to 1–100%.
+- Preserve the existing dimming curve, hardware brightness handling, schedule, default and saved
+  preferences. No additional dimming effect or restart behavior.
+- Confirm the connected Pixel 4's installed debug 0.9.0 certificate matches the current debug key.
+
+## 1.0.0 (2026-11-06) — versionCode 12
+
+- User-selected 1.0.0 version of the five review fixes described below.
+- Name root-level debug APK copies `DeskClock-v<version>-debug.apk` to distinguish them from release APKs; document the differences.
+- User reported successful phone verification on 2026-11-06; app-store publishing remains pending in Udyam #160.
+- Version code advances beyond the intermediate 0.9.1 build; application IDs and signing identity remain the same.
+- Locally built and verified; phone installation/validation and GitHub publication are separate steps.
+
+## 0.9.1 candidate (2026-11-05) — versionCode 11
+
+- Keep the phone clock/schedule local while comparing city sun times as zoned instants.
+- Bind weather to its selected city, show failure/stale age, and preserve only same-city readings.
+- Stop clock, battery, weather, drift and animation producers when the screen is not visible.
+- Preserve animation timing precision after long device uptime.
+- Cancel/invalidate old city searches and distinguish failed lookups from empty results.
+- Add [deterministic](../../../GLOSSARY.md#deterministic) [regression](../../../GLOSSARY.md#regression-test) checks and explain architecture, commands, backup boundaries, and phone verification.
+- Local [candidate](../../../GLOSSARY.md#release-candidate) only: physical-device validation and release publication remain separate.
+
 ## 0.9.0 (2026-08-30) — versionCode 10
 
 - The date/weather/battery row moved above the clock; a new conditions strip sits along the bottom
   edge: sunrise, sunset, precipitation probability, UV index, air quality (European AQI from
-  Open-Meteo's air-quality endpoint), moon phase (computed locally), humidity, and wind.
+  Open-Meteo's air-quality [endpoint](../../../GLOSSARY.md#endpoint)), moon phase (computed locally), humidity, and wind.
 - The screen is now one vertical column with weighted spacers, so no element can overlap another
   regardless of font or wrapping; time height budget adjusted for the two strips.
 
@@ -63,7 +96,7 @@
   longer darken the evening). Sun times still drive the color theme.
 - "Dim strength" replaced by "Dim brightness": 100% = no dimming, lower = dimmer screen. The value
   now directly sets the backlight level inside the window.
-- Weather animations capped at ~30 fps to halve the constant GPU load on an always-on device.
+- Weather animations capped at ~30 fps to halve the constant GPU load on an [always-on](../../../GLOSSARY.md#aod) device.
 
 ## 0.2.0 (2026-08-27) — versionCode 2
 
