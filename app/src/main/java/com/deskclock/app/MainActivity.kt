@@ -16,8 +16,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // The whole point of the app: never sleep while it is on screen. The phone lives on a
-        // charger, so there is no battery cost to holding the screen on.
+        // This docked clock intentionally keeps its foreground screen on. External power does
+        // not eliminate energy use, heat, or display wear; background visibility releases the flag's effect.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         WindowCompat.getInsetsController(window, window.decorView).apply {

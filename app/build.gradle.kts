@@ -10,7 +10,7 @@ plugins {
  * dropped in the repo root (same convention as ChargeMeter). `versionCode` increments on every
  * CHANGELOG.md entry and must never be reused.
  */
-val appVersionName = "0.9.0"
+val appVersionName = "1.0.2"
 
 android {
     namespace = "com.deskclock.app"
@@ -20,7 +20,7 @@ android {
         applicationId = "com.deskclock.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10
+        versionCode = 14
         versionName = appVersionName
     }
 
@@ -79,13 +79,13 @@ android {
 
 /**
  * Drops a version-stamped copy of every built APK in the repo root, so the artifact to sideload is
- * always `./DeskClock-v<versionName>.apk`. Same mechanism as ChargeMeter's build script; see the
+ * always `./DeskClock-v<versionName>-<buildType>.apk`. Same mechanism as ChargeMeter's build script; see the
  * comments there for why it is wired through `androidComponents.onVariants` and not a `Copy` task.
  */
 androidComponents {
     onVariants { variant ->
         val capitalised = variant.name.replaceFirstChar { it.uppercaseChar() }
-        val suffix = if (variant.buildType == "release") "-release" else ""
+        val suffix = "-${variant.buildType}"
         val target = "DeskClock-v$appVersionName$suffix.apk"
 
         val apkDir = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK)

@@ -12,6 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.deskclock.app.weather.WeatherKind
 import kotlin.math.max
 import kotlin.math.sin
@@ -40,12 +43,15 @@ fun WeatherEffects(kind: WeatherKind?, isNight: Boolean, modifier: Modifier = Mo
     // Capped at ~30fps: the panel refreshes at 60, but redrawing every other frame halves the GPU
     // load on a device that runs 24/7, and ambient particles don't need more.
     var frameNanos by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(mode) {
-        var lastDrawn = 0L
-        while (true) withFrameNanos { now ->
-            if (now - lastDrawn >= 32_000_000L) {
-                lastDrawn = now
-                frameNanos = now
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(mode, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var lastDrawn = 0L
+            while (true) withFrameNanos { now ->
+                if (now - lastDrawn >= 32_000_000L) {
+                    lastDrawn = now
+                    frameNanos = now
+                }
             }
         }
     }
@@ -58,7 +64,7 @@ fun WeatherEffects(kind: WeatherKind?, isNight: Boolean, modifier: Modifier = Mo
     }
 
     Canvas(modifier) {
-        val t = frameNanos / 1_000_000_000f
+        val t = frameSeconds(frameNanos)
         val w = size.width
         val h = size.height
 
@@ -70,7 +76,7 @@ fun WeatherEffects(kind: WeatherKind?, isNight: Boolean, modifier: Modifier = Mo
                     val length = h * (0.05f + p.d * 0.05f)
                     val speed = h * (0.55f + p.b * 0.55f)
                     val span = h + length
-                    val y = ((t * speed + p.c * span * 4f) % span) - length
+                    val y = (((t * speed + p.c * span * 4f) % span) - length).toFloat()
                     val x = p.a * w
                     drawLine(
                         color = Color.White.copy(alpha = alpha),
@@ -86,10 +92,10 @@ fun WeatherEffects(kind: WeatherKind?, isNight: Boolean, modifier: Modifier = Mo
                     val flash = when {
                         phase < 0.25f -> 1f - phase / 0.25f
                         phase >= 0.45f && phase < 0.75f -> 1f - (phase - 0.45f) / 0.3f
-                        else -> 0f
+                        else -> 0.0
                     }
                     if (flash > 0f) {
-                        drawRect(Color.White.copy(alpha = flash * if (isNight) 0.05f else 0.10f))
+                        drawRect(Color.White.copy(alpha = (flash * if (isNight) 0.05f else 0.10f).toFloat()))
                     }
                 }
             }
@@ -98,9 +104,9 @@ fun WeatherEffects(kind: WeatherKind?, isNight: Boolean, modifier: Modifier = Mo
                 val alpha = if (isNight) 0.28f else 0.55f
                 particles.forEach { p ->
                     val speed = h * (0.05f + p.b * 0.07f)
-                    val y = (t * speed + p.c * h) % (h + 12f) - 6f
+                    val y = ((t * speed + p.c * h) % (h + 12f) - 6f).toFloat()
                     val sway = sin(t * (0.3f + p.d * 0.5f) + p.c * 6.28f) * w * 0.03f
-                    val x = (p.a * w + sway + w) % w
+                    val x = ((p.a * w + sway + w) % w).toFloat()
                     drawCircle(
                         color = Color.White.copy(alpha = alpha * (0.5f + p.d * 0.5f)),
                         radius = 2f + p.d * 3.5f,
@@ -111,9 +117,9 @@ fun WeatherEffects(kind: WeatherKind?, isNight: Boolean, modifier: Modifier = Mo
 
             EffectMode.STARS -> {
                 particles.forEach { p ->
-                    val twinkle = max(0f, sin(t * (0.25f + p.c * 0.9f) + p.d * 6.28f))
+                    val twinkle = max(0.0, sin(t * (0.25f + p.c * 0.9f) + p.d * 6.28f))
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.10f + 0.35f * twinkle * twinkle),
+                        color = Color.White.copy(alpha = (0.10f + 0.35f * twinkle * twinkle).toFloat()),
                         radius = 1f + p.b * 2f,
                         center = Offset(p.a * w, p.b * h * 0.9f),
                     )

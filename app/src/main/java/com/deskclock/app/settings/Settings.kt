@@ -161,7 +161,7 @@ class Settings(context: Context) {
     }
 
     fun setDimBrightness(brightness: Float) {
-        prefs.edit { putFloat(KEY_DIM_BRIGHTNESS, brightness.coerceIn(0.05f, 1f)) }
+        prefs.edit { putFloat(KEY_DIM_BRIGHTNESS, brightness.coerceIn(0.01f, 1f)) }
         _state.value = read()
     }
 

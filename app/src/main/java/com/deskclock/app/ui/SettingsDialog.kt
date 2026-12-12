@@ -24,6 +24,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,11 +40,11 @@ import com.deskclock.app.settings.BackgroundMode
 import com.deskclock.app.settings.BlinkMode
 import com.deskclock.app.settings.DimMode
 import com.deskclock.app.settings.SettingsData
+import com.deskclock.app.weather.CitySearch
 import com.deskclock.app.weather.Place
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 private val TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -64,23 +66,15 @@ fun SettingsDialog(
     onDimBrightnessChange: (Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<Place>>(emptyList()) }
-    var searched by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val currentSearch by rememberUpdatedState(search)
+    val citySearch = remember(scope) { CitySearch(scope) { currentSearch(it) } }
+    val searchState by citySearch.state.collectAsState()
 
     var startText by remember { mutableStateOf(settings.dimStart.format(TIME_FORMAT)) }
     var endText by remember { mutableStateOf(settings.dimEnd.format(TIME_FORMAT)) }
     // Slider works on local state and commits on release, so a drag doesn't spam prefs writes.
     var brightness by remember { mutableFloatStateOf(settings.dimBrightness) }
-
-    fun runSearch() {
-        if (query.isBlank()) return
-        scope.launch {
-            results = search(query.trim())
-            searched = true
-        }
-    }
 
     fun commitWindow() {
         val start = parseTime(startText) ?: return
@@ -104,28 +98,29 @@ fun SettingsDialog(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
+                        value = searchState.query,
+                        onValueChange = citySearch::setQuery,
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                         label = { Text("City") },
                     )
                     Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = ::runSearch) { Text("Search") }
+                    TextButton(onClick = citySearch::submit) { Text("Search") }
                 }
 
-                if (searched && results.isEmpty()) {
-                    Text("No matches (or offline).", style = MaterialTheme.typography.bodySmall)
+                when {
+                    searchState.searching -> Text("Searching…", style = MaterialTheme.typography.bodySmall)
+                    searchState.failed -> Text("Search unavailable. Try again.", style = MaterialTheme.typography.bodySmall)
+                    searchState.searched && searchState.results.isEmpty() ->
+                        Text("No matches.", style = MaterialTheme.typography.bodySmall)
                 }
 
                 Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {
-                    results.forEach { place ->
+                    searchState.results.forEach { place ->
                         TextButton(
                             onClick = {
                                 onSelectPlace(place)
-                                results = emptyList()
-                                searched = false
-                                query = ""
+                                citySearch.setQuery("")
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -243,6 +238,11 @@ fun SettingsDialog(
 
                 HorizontalDivider()
 
+                Text(
+                    "Clock and schedule use phone time. Sunset mode follows the selected city's sun; sun times show their timezone.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+
                 Column {
                     Text("Dimming")
                     Text(
@@ -305,7 +305,7 @@ fun SettingsDialog(
                             value = brightness,
                             onValueChange = { brightness = it },
                             onValueChangeFinished = { onDimBrightnessChange(brightness) },
-                            valueRange = 0.05f..1f,
+                            valueRange = 0.01f..1f,
                         )
                     }
                 }

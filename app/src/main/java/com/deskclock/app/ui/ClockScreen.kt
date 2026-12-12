@@ -42,16 +42,23 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.deskclock.app.DeskClockViewModel
 import com.deskclock.app.settings.BlinkMode
 import com.deskclock.app.settings.DimMode
+import com.deskclock.app.weather.Coordinates
+import com.deskclock.app.weather.isNight
+import com.deskclock.app.weather.inWindow
 import com.deskclock.app.weather.WeatherState
 import java.time.LocalDateTime
-import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -60,14 +67,20 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun ClockScreen(viewModel: DeskClockViewModel = viewModel()) {
-    val time by viewModel.time.collectAsStateWithLifecycle()
+    val instant by viewModel.time.collectAsStateWithLifecycle()
     val battery by viewModel.battery.collectAsStateWithLifecycle()
-    val weather by viewModel.weather.collectAsStateWithLifecycle()
+    val weatherStatus by viewModel.weather.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+
+    val phoneZone = ZoneId.systemDefault()
+    val time = instant.atZone(phoneZone).toLocalDateTime()
+    val selected = settings.latitude?.let { lat -> settings.longitude?.let { lon -> Coordinates(lat, lon) } }
+    val visibleWeather = weatherStatus.forLocation(selected)
+    val weather = visibleWeather.data
 
     // Colors always follow the sun; when the screen dims is the user's choice of mode. At 100% dim
     // brightness no mode changes anything.
-    val isNight = isNight(time, weather)
+    val isNight = isNight(instant, weather, phoneZone)
     val dimActive = settings.dimBrightness < 0.99f && when (settings.dimMode) {
         DimMode.OFF -> false
         DimMode.SCHEDULE -> inWindow(time.toLocalTime(), settings.dimStart, settings.dimEnd)
@@ -87,13 +100,16 @@ fun ClockScreen(viewModel: DeskClockViewModel = viewModel()) {
         }
     }
 
-    // Burn-in protection: the whole layout drifts to a new position (±12dp) once a minute, slowly
-    // enough to be invisible. No pixel holds the same content for more than a minute.
+    // Drift reduces repeated placement; overlapping glyphs can still illuminate the same pixels.
+    // It cannot guarantee prevention of OLED burn-in on a continuously lit display.
     var driftTarget by remember { mutableStateOf(Pair(0f, 0f)) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(60_000)
-            driftTarget = Pair(Random.nextFloat() * 24f - 12f, Random.nextFloat() * 24f - 12f)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(60_000)
+                driftTarget = Pair(Random.nextFloat() * 24f - 12f, Random.nextFloat() * 24f - 12f)
+            }
         }
     }
     val driftX by animateDpAsState(driftTarget.first.dp, tween(8_000), label = "driftX")
@@ -137,6 +153,7 @@ fun ClockScreen(viewModel: DeskClockViewModel = viewModel()) {
                     .getOrDefault(ClockFont.ROBOTO),
                 blink = settings.blink,
                 weather = weather,
+                weatherNotice = visibleWeather.notice(instant),
                 hasLocation = settings.latitude != null,
                 batteryPercent = battery.percent,
                 batteryCharging = battery.charging,
@@ -144,7 +161,7 @@ fun ClockScreen(viewModel: DeskClockViewModel = viewModel()) {
                 isNight = isNight,
                 modifier = Modifier
                     .fillMaxSize()
-                    .offset(x = driftX, y = driftY),
+                    .offset { IntOffset(driftX.roundToPx(), driftY.roundToPx()) },
             )
 
             // Extra darkening on top of the backlight drop, so the scheduled window stays gentle
@@ -183,6 +200,7 @@ private fun ClockContent(
     font: ClockFont,
     blink: BlinkMode,
     weather: WeatherState?,
+    weatherNotice: String?,
     hasLocation: Boolean,
     batteryPercent: Int,
     batteryCharging: Boolean,
@@ -294,8 +312,12 @@ private fun ClockContent(
                         color = secondary,
                         fontSize = infoSize,
                     )
-                    hasLocation -> Text("…", color = secondary, fontSize = infoSize)
+                    hasLocation -> Text(weatherNotice ?: "Loading weather…", color = secondary, fontSize = infoSize)
                     else -> Text("long-press for settings", color = secondary, fontSize = infoSize)
+                }
+
+                if (weather != null && weatherNotice != null) {
+                    Text(weatherNotice, color = secondary, fontSize = infoSize * 0.8f)
                 }
 
                 Text("·", color = secondary, fontSize = infoSize)
@@ -364,14 +386,15 @@ private fun ClockContent(
             if (weather != null) {
                 val tertiary = textColor.copy(alpha = 0.7f)
                 val bottomSize = (infoSize.value * 0.8f).sp
-                val sunFormat = DateTimeFormatter.ofPattern(if (use24h) "HH:mm" else "h:mm")
+                // Sun events already carry the weather city's zone; show just its local time.
+                val sunFormat = DateTimeFormatter.ofPattern(if (use24h) "HH:mm" else "h:mm a")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                     itemVerticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 14.dp),
                 ) {
-                    Text("🌅 ${weather.sunrise.format(sunFormat)}", color = tertiary, fontSize = bottomSize)
-                    Text("🌇 ${weather.sunset.format(sunFormat)}", color = tertiary, fontSize = bottomSize)
+                    weather.sunrise?.let { Text("🌅 ${it.format(sunFormat)}", color = tertiary, fontSize = bottomSize) }
+                    weather.sunset?.let { Text("🌇 ${it.format(sunFormat)}", color = tertiary, fontSize = bottomSize) }
                     weather.precipProbabilityMax?.let {
                         Text("☔ $it%", color = tertiary, fontSize = bottomSize)
                     }
@@ -383,27 +406,5 @@ private fun ClockContent(
                 }
             }
         }
-    }
-}
-
-/** True when [now] falls inside [start]..[end], including windows that cross midnight. */
-internal fun inWindow(now: LocalTime, start: LocalTime, end: LocalTime): Boolean = when {
-    start == end -> false
-    start.isBefore(end) -> !now.isBefore(start) && now.isBefore(end)
-    else -> !now.isBefore(start) || now.isBefore(end)
-}
-
-/**
- * Day/night from today's sun times when weather data is present; a 07:00/19:00 fallback otherwise
- * (first launch, or offline). Sun times refresh with every weather fetch, so the date-match guard
- * only matters in the minutes right after midnight.
- */
-private fun isNight(now: LocalDateTime, weather: WeatherState?): Boolean {
-    val sunrise = weather?.sunrise
-    val sunset = weather?.sunset
-    return if (sunrise != null && sunset != null && sunrise.toLocalDate() == now.toLocalDate()) {
-        now.isBefore(sunrise) || !now.isBefore(sunset)
-    } else {
-        now.hour < 7 || now.hour >= 19
     }
 }

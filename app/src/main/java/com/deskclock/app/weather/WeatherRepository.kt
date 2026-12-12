@@ -1,5 +1,8 @@
 package com.deskclock.app.weather
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -7,34 +10,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.time.LocalDateTime
-
-enum class WeatherKind { CLEAR, PARTLY, CLOUDY, FOG, RAIN, SNOW, THUNDER }
-
-data class WeatherState(
-    val temperatureC: Double,
-    val kind: WeatherKind,
-    /** Today's sun times in the location's own timezone (`timezone=auto` in the request). */
-    val sunrise: LocalDateTime,
-    val sunset: LocalDateTime,
-    val humidity: Int,
-    val windKmh: Double,
-    val uvIndexMax: Double,
-    /** Today's maximum precipitation probability in percent; null when the model omits it. */
-    val precipProbabilityMax: Int?,
-    /** European AQI from the separate air-quality endpoint; null when that call fails. */
-    val aqi: Int?,
-)
-
-data class Place(
-    val name: String,
-    val region: String?,
-    val country: String?,
-    val latitude: Double,
-    val longitude: Double,
-) {
-    val displayName: String
-        get() = listOfNotNull(name, region, country).joinToString(", ")
-}
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * Open-Meteo: keyless and free for non-commercial use, which keeps the app free of secrets and
@@ -48,22 +25,35 @@ class WeatherRepository {
             "&current=temperature_2m,weather_code,relative_humidity_2m,wind_speed_10m" +
             "&daily=sunrise,sunset,uv_index_max,precipitation_probability_max" +
             "&forecast_days=1&timezone=auto"
+        coroutineContext.ensureActive()
         val json = JSONObject(httpGet(url))
+        coroutineContext.ensureActive()
+        val zone = ZoneId.of(json.getString("timezone"))
         val current = json.getJSONObject("current")
         val daily = json.getJSONObject("daily")
 
         // Air quality is a different host; its failure must not take the weather down with it.
-        val aqi = runCatching {
+        val aqi = try {
             val aqiUrl = "https://air-quality-api.open-meteo.com/v1/air-quality" +
                 "?latitude=$latitude&longitude=$longitude&current=european_aqi"
             JSONObject(httpGet(aqiUrl)).getJSONObject("current").getInt("european_aqi")
-        }.getOrNull()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        coroutineContext.ensureActive()
 
         WeatherState(
             temperatureC = current.getDouble("temperature_2m"),
             kind = kindOf(current.getInt("weather_code")),
-            sunrise = LocalDateTime.parse(daily.getJSONArray("sunrise").getString(0)),
-            sunset = LocalDateTime.parse(daily.getJSONArray("sunset").getString(0)),
+            zone = zone,
+            forecastDate = LocalDate.parse(daily.getJSONArray("time").getString(0)),
+            observedAt = LocalDateTime.parse(current.getString("time")).atZone(zone).toInstant(),
+            sunrise = daily.optJSONArray("sunrise")?.takeIf { !it.isNull(0) }
+                ?.getString(0)?.let { LocalDateTime.parse(it).atZone(zone) },
+            sunset = daily.optJSONArray("sunset")?.takeIf { !it.isNull(0) }
+                ?.getString(0)?.let { LocalDateTime.parse(it).atZone(zone) },
             humidity = current.optInt("relative_humidity_2m", 0),
             windKmh = current.optDouble("wind_speed_10m", 0.0),
             uvIndexMax = daily.optJSONArray("uv_index_max")?.optDouble(0, 0.0) ?: 0.0,
@@ -76,7 +66,9 @@ class WeatherRepository {
     suspend fun geocode(query: String): List<Place> = withContext(Dispatchers.IO) {
         val url = "https://geocoding-api.open-meteo.com/v1/search" +
             "?name=${URLEncoder.encode(query, "UTF-8")}&count=6&language=en&format=json"
+        coroutineContext.ensureActive()
         val json = JSONObject(httpGet(url))
+        coroutineContext.ensureActive()
         val results = json.optJSONArray("results") ?: return@withContext emptyList()
         (0 until results.length()).map { i ->
             val place = results.getJSONObject(i)

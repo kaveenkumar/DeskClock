@@ -9,19 +9,12 @@ import com.deskclock.app.settings.Settings
 import com.deskclock.app.settings.SettingsData
 import com.deskclock.app.weather.Place
 import com.deskclock.app.weather.WeatherRepository
-import com.deskclock.app.weather.WeatherState
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
-import java.time.Duration
-import java.time.LocalDateTime
-import kotlin.time.Duration.Companion.minutes
+import com.deskclock.app.weather.Coordinates
+import com.deskclock.app.weather.WeatherMonitor
+import com.deskclock.app.weather.WeatherStatus
+import java.time.Instant
 
 class DeskClockViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -30,33 +23,20 @@ class DeskClockViewModel(app: Application) : AndroidViewModel(app) {
 
     val settingsState: StateFlow<SettingsData> = settings.state
 
-    private val _weather = MutableStateFlow<WeatherState?>(null)
-    val weather: StateFlow<WeatherState?> = _weather
+    private val weatherMonitor = WeatherMonitor(
+        locations = settings.state.map { state ->
+            state.latitude?.let { lat -> state.longitude?.let { lon -> Coordinates(lat, lon) } }
+        },
+        fetch = { location -> weatherRepository.fetch(location.latitude, location.longitude) },
+    )
+    val weather: StateFlow<WeatherStatus> = weatherMonitor.states
+        .whileVisible(viewModelScope, WeatherStatus())
 
     val battery: StateFlow<BatteryState> = batteryFlow(app)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, BatteryState(percent = 0, charging = false, plugged = false))
+        .whileVisible(viewModelScope, BatteryState(percent = 0, charging = false, plugged = false))
 
-    /** Second ticker, aligned to wall-clock second boundaries for the seconds counter. */
-    val time: StateFlow<LocalDateTime> = secondTicker()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, LocalDateTime.now())
-
-    init {
-        viewModelScope.launch {
-            settings.state
-                .map { it.latitude to it.longitude }
-                .distinctUntilChanged()
-                .collectLatest { (latitude, longitude) ->
-                    if (latitude == null || longitude == null) return@collectLatest
-                    while (true) {
-                        val fetched = runCatching { weatherRepository.fetch(latitude, longitude) }
-                            .onSuccess { _weather.value = it }
-                            .isSuccess
-                        // Short retry when offline so the row fills in soon after Wi-Fi returns.
-                        delay(if (fetched) 30.minutes else 2.minutes)
-                    }
-                }
-        }
-    }
+    /** Wall-clock instants; the UI formats the phone's timezone without losing city timezone data. */
+    val time: StateFlow<Instant> = secondTicker().whileVisible(viewModelScope, Instant.now())
 
     fun setLocation(place: Place) =
         settings.setLocation(place.latitude, place.longitude, place.displayName)
@@ -78,15 +58,5 @@ class DeskClockViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setClockFont(fontName: String) = settings.setClockFont(fontName)
 
-    suspend fun searchCity(query: String): List<Place> =
-        runCatching { weatherRepository.geocode(query) }.getOrDefault(emptyList())
-
-    private fun secondTicker() = kotlinx.coroutines.flow.flow {
-        while (true) {
-            val now = LocalDateTime.now()
-            emit(now)
-            val nextSecond = now.withNano(0).plusSeconds(1)
-            delay(Duration.between(now, nextSecond).toMillis().coerceAtLeast(10))
-        }
-    }
+    suspend fun searchCity(query: String): List<Place> = weatherRepository.geocode(query)
 }
